@@ -40,6 +40,8 @@ export interface TunerReading {
   confidence: number;
   /** Normalized input level in [0, 1] */
   inputLevel: number;
+  /** Raw RMS amplitude of current audio frame */
+  rms: number;
   /** Live downsampled waveform amplitudes [0..1] for the turquoise SVG visualizer */
   waveformBars: number[];
   /** Whether a valid note is actively being tracked */
@@ -117,6 +119,7 @@ export function useTunerEngine({
     rawCents: 0,
     confidence: 0,
     inputLevel: 0,
+    rms: 0,
     waveformBars: ZERO_BARS,
     hasSignal: false,
     direction: 'idle',
@@ -222,6 +225,7 @@ export function useTunerEngine({
       rawCents: 0,
       confidence: 0,
       inputLevel: 0,
+      rms: 0,
       waveformBars: ZERO_BARS,
       hasSignal: false,
       direction: 'idle',
@@ -397,6 +401,7 @@ export function useTunerEngine({
               rawCents,
               confidence: detection.confidence,
               inputLevel: normalizedLevel,
+              rms: detection.rms,
               waveformBars: bars,
               hasSignal: true,
               direction,
@@ -417,6 +422,7 @@ export function useTunerEngine({
                 rawCents: 0,
                 confidence: 0,
                 inputLevel: normalizedLevel,
+                rms: detection.rms,
                 waveformBars: bars,
                 hasSignal: false,
                 direction: 'idle',
@@ -427,6 +433,7 @@ export function useTunerEngine({
               setReading((prev) => ({
                 ...prev,
                 inputLevel: normalizedLevel,
+                rms: detection.rms,
                 waveformBars: bars,
               }));
             }

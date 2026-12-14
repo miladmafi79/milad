@@ -1,6 +1,6 @@
 /**
- * Web Audio API Acoustic Kamancheh Physical-Modeling Reference Tone Synthesizer
- * & In-Tune Confirmation Chime.
+ * Web Audio API Acoustic Kamancheh Physical-Modeling Synthesizer,
+ * Persian Metronome Woodblock, & Game/Tuner Feedback Chimes.
  *
  * Models the warm, woody, bowed-string timbre of a Persian Kamancheh:
  * - Helmholtz bowed-string oscillators (sawtooth + 0.3 triangle warmth blend)
@@ -11,6 +11,8 @@
  */
 
 export const REFERENCE_TONE_DURATION_MS = 2270; // 0.22s attack + 1.6s sustain + 0.45s release
+
+export type MetronomeAccent = 'strong' | 'medium' | 'weak';
 
 class TunerAudioSynth {
   private ctx: AudioContext | null = null;
@@ -30,25 +32,32 @@ class TunerAudioSynth {
   }
 
   /**
-   * Plays a realistic, warm, woody bowed Persian Kamancheh reference tone.
-   * Envelope: 0.22s attack -> 1.6s sustain -> 0.45s natural wooden release (2.27s total).
+   * Core bowed Kamancheh tone renderer with configurable envelope timing so both the
+   * 2.27s reference tone and shorter ear-training/scale phrases share the authentic timbre.
    */
-  public playReferenceTone(frequency: number): void {
+  private triggerBowedKamancheh(
+    frequency: number,
+    options: {
+      attackSec: number;
+      sustainSec: number;
+      releaseSec: number;
+      peakGain: number;
+      vibratoDelaySec: number;
+      interruptPrevious: boolean;
+    }
+  ): void {
     const ctx = this.ensureContext();
 
-    // Gracefully silence any previous tone without clicks
-    if (this.activeStopFn) {
+    if (options.interruptPrevious && this.activeStopFn) {
       this.activeStopFn();
       this.activeStopFn = null;
     }
 
     const now = ctx.currentTime;
-    const attackSec = 0.22;
-    const sustainSec = 1.6;
-    const releaseSec = 0.45;
-    const sustainEnd = now + attackSec + sustainSec; // now + 1.82s
-    const noteEnd = sustainEnd + releaseSec; // now + 2.27s
-    const tailEnd = noteEnd + 0.32; // extra room ambience tail before cleanup
+    const { attackSec, sustainSec, releaseSec, peakGain, vibratoDelaySec } = options;
+    const sustainEnd = now + attackSec + sustainSec;
+    const noteEnd = sustainEnd + releaseSec;
+    const tailEnd = noteEnd + 0.32;
 
     // 1. Bowed String Oscillators (Helmholtz Motion)
     const sawOsc = ctx.createOscillator();
@@ -65,39 +74,40 @@ class TunerAudioSynth {
     const triGain = ctx.createGain();
     triGain.gain.setValueAtTime(0.3, now);
 
-    // 2. Organic Bow Vibrato LFO (4.5 Hz sine, ±2 cents, fading in after 0.35s)
+    // 2. Organic Bow Vibrato LFO (4.5 Hz sine, ±2 cents)
     const lfoOsc = ctx.createOscillator();
     lfoOsc.type = 'sine';
     lfoOsc.frequency.setValueAtTime(4.5, now);
 
     const lfoDepth = ctx.createGain();
     lfoDepth.gain.setValueAtTime(0, now);
-    lfoDepth.gain.setValueAtTime(0, now + 0.35);
-    lfoDepth.gain.linearRampToValueAtTime(2.0, now + 0.62);
-    // Ease vibrato slightly during final release
-    lfoDepth.gain.setValueAtTime(2.0, sustainEnd);
-    lfoDepth.gain.linearRampToValueAtTime(0.8, noteEnd);
+    if (vibratoDelaySec < attackSec + sustainSec) {
+      lfoDepth.gain.setValueAtTime(0, now + vibratoDelaySec);
+      lfoDepth.gain.linearRampToValueAtTime(
+        2.0,
+        Math.min(sustainEnd, now + vibratoDelaySec + 0.27)
+      );
+      lfoDepth.gain.setValueAtTime(2.0, sustainEnd);
+      lfoDepth.gain.linearRampToValueAtTime(0.8, noteEnd);
+    }
 
     lfoOsc.connect(lfoDepth);
     lfoDepth.connect(sawOsc.detune);
     lfoDepth.connect(triOsc.detune);
 
     // 3. Kamancheh Body & Skin Formant Filter Chain
-    // Body resonance (small spherical wooden resonator)
     const bodyFilter = ctx.createBiquadFilter();
     bodyFilter.type = 'peaking';
     bodyFilter.frequency.setValueAtTime(320, now);
     bodyFilter.Q.setValueAtTime(2.0, now);
     bodyFilter.gain.setValueAtTime(6, now);
 
-    // Nasal bowed-string & stretched skin membrane formant
     const nasalFilter = ctx.createBiquadFilter();
     nasalFilter.type = 'peaking';
     nasalFilter.frequency.setValueAtTime(850, now);
     nasalFilter.Q.setValueAtTime(2.5, now);
     nasalFilter.gain.setValueAtTime(5, now);
 
-    // Warmth low-pass filter to tame harsh upper digital harmonics
     const warmthFilter = ctx.createBiquadFilter();
     warmthFilter.type = 'lowpass';
     warmthFilter.frequency.setValueAtTime(2500, now);
@@ -106,14 +116,10 @@ class TunerAudioSynth {
     // 4. Bow Attack & Release Envelope (ADSR)
     const envGain = ctx.createGain();
     envGain.gain.setValueAtTime(0.0001, now);
-    // Smooth bow-draw fade-in (0.22s)
-    envGain.gain.linearRampToValueAtTime(0.22, now + attackSec);
-    // Steady bowed sustain (1.6s) with subtle natural breath
-    envGain.gain.linearRampToValueAtTime(0.2, sustainEnd);
-    // Natural wooden decay (0.45s)
+    envGain.gain.linearRampToValueAtTime(peakGain, now + attackSec);
+    envGain.gain.linearRampToValueAtTime(peakGain * 0.91, sustainEnd);
     envGain.gain.exponentialRampToValueAtTime(0.0001, noteEnd);
 
-    // Wire oscillators -> formant chain -> envelope
     sawOsc.connect(sawGain);
     triOsc.connect(triGain);
     sawGain.connect(bodyFilter);
@@ -131,7 +137,6 @@ class TunerAudioSynth {
     envGain.connect(dryGain);
     dryGain.connect(outputBus);
 
-    // Subtle stereo acoustic room reflections (Left 0.04s, Right 0.044s)
     const delayL = ctx.createDelay(0.2);
     delayL.delayTime.setValueAtTime(0.04, now);
     const feedbackL = ctx.createGain();
@@ -142,7 +147,6 @@ class TunerAudioSynth {
     const feedbackR = ctx.createGain();
     feedbackR.gain.setValueAtTime(0.2, now);
 
-    // Gentle acoustic wall absorption filter inside wet path
     const roomDamping = ctx.createBiquadFilter();
     roomDamping.type = 'lowpass';
     roomDamping.frequency.setValueAtTime(2100, now);
@@ -167,7 +171,6 @@ class TunerAudioSynth {
     wetGain.connect(outputBus);
     outputBus.connect(ctx.destination);
 
-    // Start oscillators
     sawOsc.start(now);
     triOsc.start(now);
     lfoOsc.start(now);
@@ -233,7 +236,81 @@ class TunerAudioSynth {
       window.setTimeout(cleanupNodes, 80);
     };
 
-    this.activeStopFn = stopNow;
+    if (options.interruptPrevious) {
+      this.activeStopFn = stopNow;
+    }
+  }
+
+  /**
+   * Plays a realistic, warm, woody bowed Persian Kamancheh reference tone.
+   * Envelope: 0.22s attack -> 1.6s sustain -> 0.45s natural wooden release (2.27s total).
+   */
+  public playReferenceTone(frequency: number): void {
+    this.triggerBowedKamancheh(frequency, {
+      attackSec: 0.22,
+      sustainSec: 1.6,
+      releaseSec: 0.45,
+      peakGain: 0.22,
+      vibratoDelaySec: 0.35,
+      interruptPrevious: true,
+    });
+  }
+
+  /**
+   * Plays a shorter expressive bowed Kamancheh note for ear-training phrases & scale cues.
+   */
+  public playPhraseNote(frequency: number, durationSec: number = 0.85): void {
+    const attackSec = Math.min(0.14, durationSec * 0.2);
+    const releaseSec = Math.min(0.26, durationSec * 0.3);
+    const sustainSec = Math.max(0.15, durationSec - attackSec - releaseSec);
+    this.triggerBowedKamancheh(frequency, {
+      attackSec,
+      sustainSec,
+      releaseSec,
+      peakGain: 0.21,
+      vibratoDelaySec: 0.22,
+      interruptPrevious: true,
+    });
+  }
+
+  /**
+   * Plays a crisp, woody Persian woodblock click for the Metronome.
+   */
+  public playMetronomeClick(accent: MetronomeAccent = 'weak'): void {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+
+    const baseFreq =
+      accent === 'strong' ? 1180 : accent === 'medium' ? 880 : 680;
+    const peakGain =
+      accent === 'strong' ? 0.26 : accent === 'medium' ? 0.19 : 0.13;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(baseFreq * 1.18, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, now + 0.032);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(baseFreq, now);
+    filter.Q.setValueAtTime(2.8, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.055);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
   }
 
   /**
@@ -271,6 +348,60 @@ class TunerAudioSynth {
         gain.disconnect();
       };
     }
+  }
+
+  /** Rising combo sparkle chime for mini-game hits */
+  public playComboSuccess(combo: number = 1): void {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+    const semitoneBoost = Math.min(7, Math.max(0, combo - 1));
+    const root = 523.25 * Math.pow(2, semitoneBoost / 12);
+
+    const freqs = [root, root * 1.25];
+    freqs.forEach((f, idx) => {
+      const start = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, start);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.11, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.3);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+    });
+  }
+
+  /** Soft low wooden thud for wrong quiz answers */
+  public playSoftMiss(): void {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(145, now + 0.18);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.12, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
   }
 }
 
