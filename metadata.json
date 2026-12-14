@@ -1,0 +1,6 @@
+{
+  "name": "کوک کمانچه | Kamancheh Tuner",
+  "description": "تیونر حرفه‌ای و دقیق کمانچه با تشخیص فرکانس الگوریتم YIN، کوک‌های استاندارد و چپ، کالیبراسیون A4 و صدای مرجع.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
